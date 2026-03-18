@@ -1,114 +1,216 @@
--- Load WindUI
-local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
-
--- Create Window
-local Window = WindUI:CreateWindow({
-    Title = "Performance Hub",
-    Author = "Your Script",
-    Theme = "Dark"
-})
-
--- Customization Tab
-local CustomTab = Window:Tab({Title = "Customization"})
-
--- Player reference
+--// Services
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+
 local player = Players.LocalPlayer
-local workspace = game:GetService("Workspace")
+local placeId = game.PlaceId
 
--- =========================
--- FULLSCREEN BlackScreen
--- =========================
-local blackGui = Instance.new("ScreenGui")
-blackGui.Name = "BlackScreenGui"
-blackGui.ResetOnSpawn = false
-blackGui.IgnoreGuiInset = true
-blackGui.Parent = player:WaitForChild("PlayerGui")
+--// SETTINGS
+local REJOIN_TIME = 45 * 60
 
-local blackScreen = Instance.new("Frame")
-blackScreen.Size = UDim2.new(1,0,1,0)
-blackScreen.Position = UDim2.new(0,0,0,0)
-blackScreen.BackgroundColor3 = Color3.fromRGB(0,0,0)
-blackScreen.BorderSizePixel = 0
-blackScreen.Visible = false
-blackScreen.ZIndex = 999
-blackScreen.Parent = blackGui
+--// GUI ROOT
+local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+gui.Name = "ModernUtilityUI"
 
-CustomTab:Toggle({
-    Title = "BlackScreen",
-    Default = false,
-    Callback = function(state)
-        blackScreen.Visible = state
-    end
-})
+--// MAIN FRAME
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.new(0, 260, 0, 260)
+frame.Position = UDim2.new(0.5, -130, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(18,18,18)
+frame.Active = true
+frame.Draggable = true
+Instance.new("UICorner", frame)
 
--- =========================
--- NO MAP
--- =========================
-local allowedNames = {["Coin"] = true}
+-- subtle shadow effect
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = Color3.fromRGB(60,60,60)
 
-local function hideObject(obj)
-	if obj:IsA("BasePart") and not allowedNames[obj.Name] then
-		obj.LocalTransparencyModifier = 1
-		obj.CanCollide = false
-	end
+--// TITLE
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1,0,0,35)
+title.Text = "Utility Panel"
+title.TextColor3 = Color3.new(1,1,1)
+title.BackgroundTransparency = 1
+title.TextScaled = true
+
+--// TOGGLE CREATOR
+local function createToggle(name, yPos)
+    local holder = Instance.new("Frame", frame)
+    holder.Size = UDim2.new(1,-20,0,30)
+    holder.Position = UDim2.new(0,10,0,yPos)
+    holder.BackgroundTransparency = 1
+
+    local label = Instance.new("TextLabel", holder)
+    label.Size = UDim2.new(0.7,0,1,0)
+    label.Text = name
+    label.TextColor3 = Color3.new(1,1,1)
+    label.BackgroundTransparency = 1
+    label.TextXAlignment = Enum.TextXAlignment.Left
+
+    local btn = Instance.new("TextButton", holder)
+    btn.Size = UDim2.new(0.3,0,1,0)
+    btn.Position = UDim2.new(0.7,0,0,0)
+    btn.Text = "OFF"
+    btn.BackgroundColor3 = Color3.fromRGB(40,40,40)
+    btn.TextColor3 = Color3.new(1,1,1)
+    Instance.new("UICorner", btn)
+
+    local state = false
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.Text = state and "ON" or "OFF"
+        btn.BackgroundColor3 = state and Color3.fromRGB(0,170,127) or Color3.fromRGB(40,40,40)
+    end)
+
+    return function() return state end
 end
 
-CustomTab:Toggle({
-    Title = "No Map",
-    Default = false,
-    Callback = function(state)
-        if state then
-            -- Hide existing objects
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                hideObject(obj)
+--// TOGGLES
+local getAutoRejoin = createToggle("Auto Rejoin (45m)", 50)
+local getRejoinAlone = createToggle("Rejoin If Alone", 90)
+local getAntiAFK = createToggle("Anti AFK", 130)
+local getPotato = createToggle("Potato Mode", 170)
+local getBlack = createToggle("Black Screen", 210)
+
+--// BLACK SCREEN
+local black = Instance.new("Frame", gui)
+black.Size = UDim2.new(1,0,1,0)
+black.BackgroundColor3 = Color3.new(0,0,0)
+black.Visible = false
+
+--// TIMER LABEL (top middle)
+local timer = Instance.new("TextLabel", gui)
+timer.Position = UDim2.new(0.5, -100, 0, 5)
+timer.Size = UDim2.new(0,200,0,25)
+timer.BackgroundTransparency = 1
+timer.TextColor3 = Color3.new(1,1,1)
+timer.TextScaled = true
+
+--// FPS COUNTER
+local fpsLabel = Instance.new("TextLabel", gui)
+fpsLabel.Position = UDim2.new(1, -120, 0, 5)
+fpsLabel.Size = UDim2.new(0,110,0,25)
+fpsLabel.BackgroundTransparency = 1
+fpsLabel.TextColor3 = Color3.new(1,1,1)
+fpsLabel.TextScaled = true
+
+local frames = 0
+local lastTime = tick()
+
+--// TIMER
+local startTime = tick()
+
+--// REJOIN FUNCTION
+local function rejoin()
+    TeleportService:Teleport(placeId, player)
+end
+
+--// LOOP
+RunService.RenderStepped:Connect(function()
+    -- FPS
+    frames += 1
+    if tick() - lastTime >= 1 then
+        fpsLabel.Text = "FPS: "..frames
+        frames = 0
+        lastTime = tick()
+    end
+
+    -- TIMER
+    local elapsed = math.floor(tick() - startTime)
+    local remaining = math.max(0, REJOIN_TIME - elapsed)
+    timer.Text = "Rejoin: "..remaining.."s"
+
+    -- BLACK SCREEN
+    black.Visible = getBlack()
+
+    -- POTATO MODE
+    if getPotato() then
+        Lighting.GlobalShadows = false
+        Lighting.Brightness = 0
+
+        for _,v in pairs(workspace:GetDescendants()) do
+            if v:IsA("BasePart") then
+                v.Material = Enum.Material.Plastic
+            elseif v:IsA("Decal") or v:IsA("Texture") then
+                v.Transparency = 1
+            elseif v:IsA("ParticleEmitter") or v:IsA("Trail") then
+                v.Enabled = false
             end
-            -- Clear terrain
-            workspace.Terrain:Clear()
-            -- Hide new objects that spawn later
-            workspace.DescendantAdded:Connect(function(obj)
-                hideObject(obj)
-            end)
         end
     end
-})
+end)
 
--- =========================
--- NO TEXTURE
--- =========================
-CustomTab:Toggle({
-    Title = "No Texture",
-    Default = false,
-    Callback = function(state)
-        if state then
-            for _,v in pairs(game:GetDescendants()) do
-                if v:IsA("Decal") or v:IsA("Texture") then
-                    v:Destroy()
-                elseif v:IsA("MeshPart") then
-                    v.TextureID = ""
-                elseif v:IsA("SpecialMesh") then
-                    v.TextureId = ""
-                elseif v:IsA("BasePart") then
-                    v.Material = Enum.Material.SmoothPlastic
+--// ANTI AFK
+player.Idled:Connect(function()
+    if getAntiAFK() then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+--// BACKGROUND CHECK LOOP
+task.spawn(function()
+    while true do
+        task.wait(5)
+
+        local elapsed = tick() - startTime
+
+        if getAutoRejoin() and elapsed >= REJOIN_TIME then
+            rejoin()
+        end
+
+        if getRejoinAlone() and #Players:GetPlayers() <= 1 then
+            rejoin()
+        end
+    end
+end)
+
+--// LOADING SCREEN DETECTION (MM2-style)
+local MAX_LOADING_TIME = 25 -- seconds before rejoin
+local loadingStart = nil
+
+local function isLoadingScreenActive()
+    local gui = player:FindFirstChild("PlayerGui")
+    if not gui then return false end
+
+    for _, v in pairs(gui:GetDescendants()) do
+        if v:IsA("TextLabel") or v:IsA("Frame") then
+            local name = string.lower(v.Name)
+
+            if string.find(name, "loading") or string.find(name, "character") then
+                if v.Visible then
+                    return true
                 end
             end
         end
     end
-})
 
--- =========================
--- INSTANT REJOIN
--- =========================
-CustomTab:Toggle({
-    Title = "Instant Rejoin",
-    Default = false,
-    Callback = function(state)
-        if state then
-            -- Defer teleport slightly to avoid breaking GUI load
-            task.defer(function()
-                TeleportService:Teleport(game.PlaceId, player)
-            end)
+    return false
+end
+
+-- monitor loading screen
+task.spawn(function()
+    while true do
+        task.wait(1)
+
+        local loading = isLoadingScreenActive()
+
+        if loading then
+            if not loadingStart then
+                loadingStart = tick()
+            end
+
+            if tick() - loadingStart >= MAX_LOADING_TIME then
+                warn("Stuck on loading screen, rejoining...")
+                rejoin()
+                break
+            end
+        else
+            loadingStart = nil
         end
     end
-})
+end)
